@@ -137,6 +137,41 @@ def test_game_flow():
     assert wb["Рейтинг"].max_row == 4 and wb["Жауаптар"].max_row == 4
 
 
+
+
+def test_login_recovery_via_firebase_link():
+    db = make_db()
+    calls = []
+
+    def fake_fb(cfg, method, payload):
+        calls.append((method, payload))
+        if method == "signUp":
+            return {"localId": "UID1"}
+        if method == "signInWithEmailLink":
+            return {"localId": "UID1"}
+        return {}
+
+    orig = auth._fb
+    auth._fb = fake_fb
+    try:
+        cfg = auth.AuthConfig(firebase_api_key="k", app_url="https://kazakh-tili-quiz.streamlit.app")
+        auth.register(db, cfg, "bota", "b@m.kz", "Бота Ерланқызы", "Оқушы", "123456", "123456")
+        auth.forgot_login(db, cfg, "B@m.kz")
+        m, p = calls[-1]
+        assert m == "sendOobCode" and p["requestType"] == "EMAIL_SIGNIN"
+        assert p["continueUrl"].startswith("https://kazakh-tili-quiz.streamlit.app/?lr=")
+        token = p["continueUrl"].split("lr=")[1]
+        u = auth.complete_login_recovery(db, cfg, token, "OOB")
+        assert u["login"] == "bota"
+        try:
+            auth.complete_login_recovery(db, cfg, token, "OOB")
+            raise AssertionError("token reused")
+        except auth.AuthError:
+            pass
+    finally:
+        auth._fb = orig
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

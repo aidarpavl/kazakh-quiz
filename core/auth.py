@@ -165,6 +165,17 @@ def forgot_login(db, cfg: AuthConfig, email: str) -> str:
         # қауіпсіздік үшін бірдей жауап
         return "Егер бұл e-mail тіркелген болса, логин сол поштаға жіберілді."
     if not smtp_configured(cfg.smtp):
+        if cfg.firebase and cfg.app_url:
+            # SMTP жоқ: Firebase өзі «сілтеме арқылы кіру» хатын жібереді,
+            # сілтемені басқанда қосымша логинді көрсетеді.
+            token = secrets.token_urlsafe(16)
+            db.set(f"login_recover/{token}", {"email": ekey, "uid": ref["uid"],
+                                              "expires": time.time() + 3600})
+            sep = "&" if "?" in cfg.app_url else "?"
+            _fb(cfg, "sendOobCode", {"requestType": "EMAIL_SIGNIN", "email": ekey,
+                                     "continueUrl": f"{cfg.app_url.rstrip('/')}/{sep}lr={token}"})
+            return ("Егер бұл e-mail тіркелген болса, поштаға кіру сілтемесі жіберілді. "
+                    "Сілтемені басыңыз — сайт логиніңізді көрсетеді.")
         raise AuthError("Пошта жіберу (SMTP) бапталмаған. Әкімшіге хабарласыңыз.")
     body = (f"Сәлеметсіз бе!\n\n{cfg.app_name} жүйесіндегі логиніңіз: {ref['login']}\n\n"
             f"{cfg.app_url}\n\nЕгер сіз сұрамаған болсаңыз, бұл хатты елемеңіз.")
@@ -172,6 +183,21 @@ def forgot_login(db, cfg: AuthConfig, email: str) -> str:
     if not ok:
         raise AuthError(err)
     return "Егер бұл e-mail тіркелген болса, логин сол поштаға жіберілді."
+
+
+def complete_login_recovery(db, cfg: AuthConfig, token: str, oob_code: str) -> dict:
+    """Поштадағы сілтеме басылғанда: Firebase кодын тексеріп, қолданушыны қайтарады."""
+    rec = db.get(f"login_recover/{token}")
+    if not rec or rec.get("expires", 0) < time.time():
+        raise AuthError("Сілтеменің мерзімі өтті. Қайта сұрау жіберіңіз.")
+    data = _fb(cfg, "signInWithEmailLink", {"email": rec["email"], "oobCode": oob_code})
+    if data.get("localId") and data["localId"] != rec["uid"]:
+        raise AuthError("Сілтеме жарамсыз.")
+    db.delete(f"login_recover/{token}")
+    user = db.get(f"users/{rec['uid']}")
+    if not user:
+        raise AuthError("Аккаунт табылмады.")
+    return public_user(user)
 
 
 def forgot_password(db, cfg: AuthConfig, identifier: str) -> tuple[str, Optional[str]]:

@@ -26,12 +26,24 @@ def _secrets() -> dict:
         return {}
 
 
+def _service_account(fb) -> dict | None:
+    """[firebase.service_account] кестесі НЕМЕСЕ service_account_json = '''{...}''' (JSON файл мазмұны)."""
+    if not fb:
+        return None
+    if fb.get("service_account"):
+        return dict(fb["service_account"])
+    raw = fb.get("service_account_json")
+    if raw and str(raw).strip().startswith("{"):
+        import json
+        return json.loads(str(raw), strict=False)
+    return None
+
+
 @st.cache_resource(show_spinner=False)
 def get_db():
-    s = _secrets()
-    fb = s.get("firebase")
-    if fb and fb.get("service_account"):
-        return make_firestore(dict(fb["service_account"]))
+    sa = _service_account(_secrets().get("firebase"))
+    if sa:
+        return make_firestore(sa)
     return LocalDB("data/local_db.json")
 
 
@@ -39,16 +51,17 @@ def get_cfg() -> dict:
     s = _secrets()
     fb = s.get("firebase") or {}
     app = s.get("app") or {}
+    has_sa = _service_account(fb) is not None
     return {
         "auth": AuthConfig(
-            firebase_api_key=fb.get("web_api_key") if fb.get("service_account") else None,
+            firebase_api_key=fb.get("web_api_key") if has_sa else None,
             smtp=dict(s.get("smtp") or {}),
             app_name=app.get("name", "Қазақ тілі — Квиз"),
             app_url=app.get("url", ""),
         ),
         "admin": dict(s.get("admin") or {}),
         "reveal_sec": int(app.get("reveal_seconds", game.REVEAL_SEC)),
-        "demo": not (fb and fb.get("service_account")),
+        "demo": not has_sa,
         "app_name": app.get("name", "Қазақ тілі — Квиз"),
     }
 

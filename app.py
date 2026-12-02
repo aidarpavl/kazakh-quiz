@@ -11,6 +11,24 @@ C.inject_css()
 st.session_state.setdefault("user", None)
 st.session_state.setdefault("is_admin", False)
 
+# «Логинді ұмыттым» хатындағы сілтеме: ?lr=<token>&oobCode=<code>&mode=signIn
+_qp = st.query_params
+if _qp.get("lr") and _qp.get("oobCode"):
+    from core import auth as _auth
+    try:
+        _u = _auth.complete_login_recovery(C.get_db(), C.get_cfg()["auth"], _qp["lr"], _qp["oobCode"])
+        st.session_state.user = _u
+        st.session_state.is_admin = False
+        st.session_state.recovered_login = _u["login"]
+    except _auth.AuthError as _e:
+        st.session_state.recover_error = str(_e)
+    st.query_params.clear()
+    st.rerun()
+if msg := st.session_state.pop("recovered_login", None):
+    st.success(f"✅ Сіздің логиніңіз: **{msg}**. Сіз жүйеге кірдіңіз.")
+if msg := st.session_state.pop("recover_error", None):
+    st.error(msg)
+
 user = st.session_state.user
 is_admin = st.session_state.is_admin
 

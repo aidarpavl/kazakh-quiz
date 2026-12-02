@@ -46,7 +46,7 @@ streamlit run app.py
    В *Templates* можно перевести письмо сброса пароля на казахский.
 4. **Project settings → General → Web API Key** → `firebase.web_api_key`.
 5. **Project settings → Service accounts → Generate new private key** → содержимое JSON перенести в `[firebase.service_account]`.
-6. SMTP (для письма с логином): Gmail → включить 2FA → **App passwords** → вставить в `[smtp]`.
+6. Восстановление логина без SMTP: **Authentication → Sign-in method → Email/Password → Email link (passwordless) → Enable**, а в **Settings → Authorized domains** добавить домен сайта (например `kazakh-tili-quiz.streamlit.app`). Firebase сам пришлёт письмо-ссылку, по которой сайт покажет логин и выполнит вход. SMTP (`[smtp]`) — по желанию.
 
 Пример всех настроек — `.streamlit/secrets.toml.example`.
 
