@@ -182,7 +182,9 @@ def inject_css():
     """
     st.markdown(f"""
 <style>
-.block-container {{padding-top:2.2rem; max-width:1400px;}}
+.block-container {{padding-top:4.2rem!important; max-width:1400px;}}
+.kq-title {{word-break:break-word;overflow-wrap:anywhere;}}
+.stTabs [data-baseweb="tab-list"] {{flex-wrap:wrap;row-gap:.2rem;}}
 .kq-title {{font-size:clamp(1.4rem,3.5vw,2.2rem);font-weight:800;margin:0 0 .3rem 0;}}
 .kq-sub {{color:#6b7280;margin-bottom:.6rem;}}
 .kq-timer {{font-size:clamp(3.5rem,14vw,8rem);font-weight:900;line-height:1;text-align:center;
@@ -223,7 +225,12 @@ def inject_css():
 .kq-big {{font-size:clamp(2rem,8vw,4.5rem);font-weight:900;text-align:center;}}
 {btn_css}
 @media (max-width: 768px) {{
-  .block-container {{padding:1rem .6rem 3rem .6rem;}}
+  .block-container {{padding:4.5rem .7rem 3rem .7rem!important;}}
+  .kq-title {{font-size:1.35rem;line-height:1.3;}}
+  .kq-sub {{font-size:.9rem;}}
+  .kq-chip {{font-size:.8rem;margin-bottom:.3rem;}}
+  .stTabs [data-baseweb="tab"] {{padding:.3rem .5rem;font-size:.9rem;}}
+  .kq-timer {{font-size:clamp(3rem,22vw,5rem);}}
   .kq-q {{padding:.7rem .8rem;}}
   .kq-podium .blk {{font-size:1.4rem;}}
   .kq-podium .name {{font-size:.85rem;}}
