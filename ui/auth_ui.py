@@ -15,8 +15,8 @@ def render():
     st.markdown("<div class='kq-sub'>Қазақ тілінен онлайн тестілеу · 4 кезең · әр кезеңде 7 сұрақ</div>",
                 unsafe_allow_html=True)
     if cfg["demo"]:
-        st.warning("ДЕМО режим: Firebase бапталмаған, деректер жергілікті файлда сақталады. "
-                   "README-дегі нұсқаулық бойынша secrets толтырыңыз.")
+        st.error(f"⚠️ Firebase қосылмаған: {cfg['demo_reason']}  \n"
+                 "Қазір деректер уақытша файлда сақталады және сайт қайта іске қосылғанда өшеді.")
 
     t_login, t_reg, t_rec, t_admin = st.tabs(["🔑 Кіру", "📝 Тіркелу", "🔁 Қалпына келтіру", "🛡 Әкімші"])
 

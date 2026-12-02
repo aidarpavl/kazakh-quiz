@@ -26,42 +26,72 @@ def _secrets() -> dict:
         return {}
 
 
-def _service_account(fb) -> dict | None:
-    """[firebase.service_account] кестесі НЕМЕСЕ service_account_json = '''{...}''' (JSON файл мазмұны)."""
+def _service_account(fb) -> tuple[dict | None, str]:
+    """(service_account | None, себебі). Кілт: [firebase.service_account] кестесі
+    НЕМЕСЕ service_account_json = '''{...}''' (JSON файлдың толық мазмұны)."""
     if not fb:
-        return None
+        return None, "Secrets ішінде [firebase] бөлімі жоқ."
     if fb.get("service_account"):
-        return dict(fb["service_account"])
+        return dict(fb["service_account"]), ""
     raw = fb.get("service_account_json")
-    if raw and str(raw).strip().startswith("{"):
-        import json
-        return json.loads(str(raw), strict=False)
-    return None
+    if raw is None:
+        return None, ("Secrets ішінде service_account_json жоқ — Firebase кілті (JSON файл) қосылмаған. "
+                      "[firebase] бөліміне service_account_json = '''...JSON...''' жолын қосыңыз.")
+    raw = str(raw).strip()
+    if not raw.startswith("{"):
+        return None, "service_account_json ішіне JSON кілт файлының мазмұны қойылмаған (бос немесе заглушка)."
+    import json
+    try:
+        sa = json.loads(raw, strict=False)
+    except ValueError as e:
+        return None, f"service_account_json — JSON қате ({e}). Файлды толық (Ctrl+A) көшіріп қойыңыз."
+    if sa.get("type") != "service_account" or "private_key" not in sa:
+        return None, "service_account_json — бұл Firebase service account кілті емес."
+    return sa, ""
 
 
 @st.cache_resource(show_spinner=False)
-def get_db():
-    sa = _service_account(_secrets().get("firebase"))
+def _init_db():
+    sa, reason = _service_account(_secrets().get("firebase"))
     if sa:
-        return make_firestore(sa)
-    return LocalDB("data/local_db.json")
+        return make_firestore(sa), ""
+    return LocalDB("data/local_db.json"), reason
+
+
+def get_db():
+    return _init_db()[0]
+
+
+def _app_url(app: dict) -> str:
+    """Сайттың нақты мекенжайы (браузер сұрауынан), болмаса secrets-тегі app.url."""
+    try:
+        host = st.context.headers.get("host") or ""
+        if host and not host.startswith(("localhost", "127.0.0.1")):
+            return f"https://{host}"
+    except Exception:
+        pass
+    return app.get("url", "")
 
 
 def get_cfg() -> dict:
     s = _secrets()
     fb = s.get("firebase") or {}
     app = s.get("app") or {}
-    has_sa = _service_account(fb) is not None
+    _, reason = _init_db()
+    has_sa = not reason
+    if not s:
+        reason = "Secrets мүлде толтырылмаған."
     return {
         "auth": AuthConfig(
             firebase_api_key=fb.get("web_api_key") if has_sa else None,
             smtp=dict(s.get("smtp") or {}),
             app_name=app.get("name", "Қазақ тілі — Квиз"),
-            app_url=app.get("url", ""),
+            app_url=_app_url(app),
         ),
         "admin": dict(s.get("admin") or {}),
         "reveal_sec": int(app.get("reveal_seconds", game.REVEAL_SEC)),
         "demo": not has_sa,
+        "demo_reason": reason,
         "app_name": app.get("name", "Қазақ тілі — Квиз"),
     }
 
@@ -99,8 +129,8 @@ def stage_titles_cached():
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=200)
-def image_cached(qid: str, ver: int):
-    return Q.get_image(get_db(), qid)
+def image_cached(qid: str, ver: int, answer: bool = False):
+    return Q.get_image(get_db(), qid, answer)
 
 
 def question_by_id(qid: str) -> dict:
@@ -127,12 +157,19 @@ def clear_question_caches():
 # ---------------- CSS ----------------
 def inject_css():
     btn_css = "\n".join(
-        f""".st-key-ans_{i} button {{background:{c}!important;color:#fff!important;border:0!important;
+        f"""[class*="st-key-ans_{i}_"] button, [class*="st-key-ansok_{i}_"] button,
+        [class*="st-key-ansno_{i}_"] button, [class*="st-key-ansmy_{i}_"] button {{
+        background:{c}!important;color:#fff!important;border:0!important;
         min-height:72px;font-size:1.15rem!important;font-weight:700;border-radius:14px!important;
-        box-shadow:0 4px 0 rgba(0,0,0,.25);}}
-        .st-key-ans_{i} button:hover {{filter:brightness(1.08);}}
-        .st-key-ans_{i} button p {{font-size:1.15rem!important;}}"""
-        for i, c in enumerate(OPT_COLORS))
+        box-shadow:0 4px 0 rgba(0,0,0,.25);}}"""
+        for i, c in enumerate(OPT_COLORS)) + """
+    [class*="st-key-ans"] button p {font-size:1.15rem!important;color:#fff!important;}
+    [class*="st-key-ans_"] button:hover {filter:brightness(1.08);}
+    [class*="st-key-ansno_"] button {opacity:.3!important;cursor:not-allowed!important;}
+    [class*="st-key-ansmy_"] button {opacity:1!important;outline:4px solid #111!important;cursor:not-allowed!important;}
+    [class*="st-key-ansok_"] button {opacity:1!important;outline:5px solid #16a34a!important;
+      transform:scale(1.02);cursor:not-allowed!important;}
+    """
     st.markdown(f"""
 <style>
 .block-container {{padding-top:2.2rem; max-width:1400px;}}
@@ -170,6 +207,9 @@ def inject_css():
 .kq-podium .blk {{border-radius:12px 12px 0 0;color:#fff;font-weight:900;font-size:2rem;
   display:flex;align-items:flex-start;justify-content:center;padding-top:.4rem;}}
 .kq-podium .name {{font-weight:700;margin:.3rem 0;word-break:break-word;}}
+.kq-correct {{background:#16a34a;color:#fff;border-radius:16px;padding:1rem 1.2rem;
+  font-size:clamp(1.3rem,3.6vw,2.4rem);line-height:1.25;margin-bottom:1rem;
+  box-shadow:0 4px 18px rgba(22,163,74,.35);}}
 .kq-big {{font-size:clamp(2rem,8vw,4.5rem);font-weight:900;text-align:center;}}
 {btn_css}
 @media (max-width: 768px) {{
@@ -177,7 +217,7 @@ def inject_css():
   .kq-q {{padding:.7rem .8rem;}}
   .kq-podium .blk {{font-size:1.4rem;}}
   .kq-podium .name {{font-size:.85rem;}}
-  [class*="st-key-ans_"] button {{min-height:60px;}}
+  [class*="st-key-ans"] button {{min-height:60px;}}
 }}
 </style>""", unsafe_allow_html=True)
 

@@ -61,8 +61,10 @@ def validate(q: dict) -> list[str]:
 
 
 def save_question(db, data: dict, qid: Optional[str] = None,
-                  image_bytes: Optional[bytes] = None) -> str:
-    """data: stage, order, text, options, correct, time_sec, points, has_image."""
+                  image_bytes: Optional[bytes] = None,
+                  answer_image_bytes: Optional[bytes] = None) -> str:
+    """data: stage, order, text, options, correct, time_sec, points, has_image, has_answer_image.
+    Сұрақ суреті: question_images/{qid}; дұрыс жауап суреті: question_images/{qid}__ans."""
     q = dict(data)
     q["options"] = [str(o).strip() for o in q["options"] if str(o).strip()]
     errs = validate(q)
@@ -79,30 +81,38 @@ def save_question(db, data: dict, qid: Optional[str] = None,
         q["created_at"] = old.get("created_at", time.time())
     q["updated_at"] = time.time()
 
-    if not q.get("has_image"):
-        q["has_image"] = False
-        db.delete(f"question_images/{qid}")
-        q["img_ver"] = 0
-    elif image_bytes:
-        b64, mime = process_image(image_bytes)
-        db.set(f"question_images/{qid}", {"b64": b64, "mime": mime})
-        q["img_ver"] = int(time.time())
-    else:
-        q["img_ver"] = (old or {}).get("img_ver", 0)
-        if not q["img_ver"]:
-            q["has_image"] = False  # сурет жүктелмеген
+    _apply_image(db, q, old, f"question_images/{qid}", "has_image", "img_ver", image_bytes)
+    _apply_image(db, q, old, f"question_images/{qid}__ans", "has_answer_image", "ans_img_ver",
+                 answer_image_bytes)
     q.pop("id", None)
     db.set(f"questions/{qid}", q)
     return qid
 
 
+def _apply_image(db, q: dict, old: Optional[dict], path: str, flag: str, ver: str,
+                 raw: Optional[bytes]) -> None:
+    if not q.get(flag):
+        q[flag] = False
+        db.delete(path)
+        q[ver] = 0
+    elif raw:
+        b64, mime = process_image(raw)
+        db.set(path, {"b64": b64, "mime": mime})
+        q[ver] = int(time.time())
+    else:
+        q[ver] = (old or {}).get(ver, 0)
+        if not q[ver]:
+            q[flag] = False  # сурет жүктелмеген
+
+
 def delete_question(db, qid: str) -> None:
     db.delete(f"questions/{qid}")
     db.delete(f"question_images/{qid}")
+    db.delete(f"question_images/{qid}__ans")
 
 
-def get_image(db, qid: str) -> Optional[tuple[bytes, str]]:
-    d = db.get(f"question_images/{qid}")
+def get_image(db, qid: str, answer: bool = False) -> Optional[tuple[bytes, str]]:
+    d = db.get(f"question_images/{qid}" + ("__ans" if answer else ""))
     if not d:
         return None
     return base64.b64decode(d["b64"]), d.get("mime", "image/jpeg")

@@ -42,6 +42,9 @@ PLAYER_PAGES = {"🎮 Ойын": "play", "📊 Менің нәтижелерім
 ADMIN_PAGES = {"🖥 Үлкен экран": "screen", "🎛 Ойынды басқару": "control", "📝 Сұрақтар": "questions",
                "🏆 Нәтижелер": "results", "👥 Қатысушылар": "users"}
 
+if is_admin and C.get_cfg()["demo"]:
+    st.error(f"⚠️ Firebase қосылмаған: {C.get_cfg()['demo_reason']}")
+
 with st.sidebar:
     if is_admin:
         st.markdown("**🛡 Әкімші**")
@@ -64,6 +67,7 @@ if page == "play":
 elif page == "mine":
     results_ui.page_my_results(user)
 elif page == "screen":
+    admin_ui.control_buttons(None, "scr", compact=True)
     play_ui.render("screen")
 elif page == "control":
     admin_ui.page_control()

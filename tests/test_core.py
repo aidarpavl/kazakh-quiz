@@ -3,6 +3,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -78,6 +79,13 @@ def test_image():
     raw, mime = Q.get_image(db, qid)
     assert Image.open(io.BytesIO(raw)).size[0] == 1024
     q = Q.stage_questions(db, 3)[0]
+    Q.save_question(db, dict(q, has_answer_image=True), qid=qid, answer_image_bytes=buf.getvalue())
+    assert Q.get_image(db, qid, answer=True)
+    q = Q.stage_questions(db, 3)[0]
+    assert q["has_answer_image"] and q["ans_img_ver"] and q["img_ver"]
+    gid = game.open_lobby(db, Q.all_questions(db))
+    assert game.get_state(db)["qmeta"][qid]["reveal"] == game.ANSWER_IMG_REVEAL_SEC
+    q = Q.stage_questions(db, 3)[0]
     Q.save_question(db, dict(q, has_image=False), qid=qid)
     assert Q.get_image(db, qid) is None
 
@@ -110,21 +118,33 @@ def test_game_flow():
     assert game.question_status(st, qid, t0 + 5) == "current"
     assert game.question_status(st, qid, t0 + 11) == "done"
     assert game.question_status(st, st["sequence"][1], t0 + 5) == "pending"
-    # reveal кезінде ауыспайды, кейін ауысады
+    # reveal кезінде ауыспайды, кейін ауысады (reveal=5)
     assert not game.tick(db, st, now=t0 + 12)
-    assert game.tick(db, st, now=t0 + 15)
+    assert game.tick(db, st, now=t0 + 15.5)
     assert game.get_state(db)["idx"] == 1
     # қос tick — бір ғана ауысу
-    game.tick(db, st, now=t0 + 15)
+    game.tick(db, st, now=t0 + 15.5)
     assert game.get_state(db)["idx"] == 1
     board = game.leaderboard(db, gid)
     assert board[0]["uid"] == users[1]["uid"] and board[0]["score"] == 6
     # қалған сұрақтарды өткізу
-    for _ in range(20):
+    breaks = 0
+    for _ in range(30):
         st = game.get_state(db)
         if st["status"] == "finished":
             break
+        if st["status"] == "stage_break":
+            breaks += 1
+            ph = game.compute_phase(st, time.time())
+            assert ph["phase"] == "stage_break" and ph["next_stage"] == ph["done_stage"] + 1
+            assert not game.submit_answer(db, st, users[0], st["sequence"][st["idx"]], 1)["ok"]
+            assert game.question_status(st, st["sequence"][st["idx"]], time.time()) == "pending"
+            game.advance(db, force=True)  # үзілісте ауыспайды
+            assert game.get_state(db)["status"] == "stage_break"
+            assert game.start_stage(db)
+            continue
         game.advance(db, force=True)
+    assert breaks == 3
     st = game.get_state(db)
     assert st["status"] == "finished"
     res = db.get(f"users/{users[1]['uid']}/results/{gid}")

@@ -45,6 +45,16 @@ def _editor(stage: int, q: dict | None, prefix: str):
             if im:
                 st.image(im[0], width=220, caption="Қазіргі сурет")
         upload = st.file_uploader("🖼 Сурет жүктеу", type=["png", "jpg", "jpeg", "webp", "gif"], key=k("img"))
+    has_ans_img = st.checkbox("✅📷 Дұрыс жауаппен бірге сурет көрсету (уақыт біткенде шығады)",
+                              value=bool((q or {}).get("has_answer_image", False)), key=k("hasans"))
+    ans_upload = None
+    if has_ans_img:
+        if q and q.get("has_answer_image") and q.get("ans_img_ver"):
+            im = C.image_cached(q["id"], int(q["ans_img_ver"]), True)
+            if im:
+                st.image(im[0], width=220, caption="Дұрыс жауап суреті")
+        ans_upload = st.file_uploader("🖼 Дұрыс жауап суретін жүктеу", type=["png", "jpg", "jpeg", "webp", "gif"],
+                                      key=k("ansimg"))
     if st.button("💾 Сақтау", type="primary", key=k("save"), use_container_width=True):
         letters_filled = [v.strip() for v in vals]
         idx = Q.LETTERS.index(correct)
@@ -52,10 +62,12 @@ def _editor(stage: int, q: dict | None, prefix: str):
             st.error("Дұрыс жауап ретінде бос нұсқа таңдалған.")
             return
         data = {"stage": stage, "order": int(order), "text": text.strip(), "options": vals,
-                "correct": idx, "time_sec": int(t), "points": int(p), "has_image": has_img}
+                "correct": idx, "time_sec": int(t), "points": int(p), "has_image": has_img,
+                "has_answer_image": has_ans_img}
         try:
             Q.save_question(db, data, qid=q["id"] if q else None,
-                            image_bytes=upload.getvalue() if upload else None)
+                            image_bytes=upload.getvalue() if upload else None,
+                            answer_image_bytes=ans_upload.getvalue() if ans_upload else None)
             if has_img and not upload and not (q and q.get("img_ver")):
                 st.session_state.flash = "Сақталды. Сурет жүктелмегендіктен, сұрақ суретсіз сақталды."
             else:
@@ -92,7 +104,8 @@ def page_questions():
             qs = Q.stage_questions(db, s)
             for n, q in enumerate(qs, start=1):
                 head = (f"{n}. {q['text'][:70]}  ·  ⏱{q['time_sec']}с  ·  ⭐{q['points']}"
-                        + ("  ·  📷" if q.get("has_image") else ""))
+                        + ("  ·  📷" if q.get("has_image") else "")
+                        + ("  ·  ✅📷" if q.get("has_answer_image") else ""))
                 with st.expander(head):
                     _editor(s, q, f"e_{q['id']}")
                     if st.button("🗑 Өшіру", key=f"del_{q['id']}"):
@@ -129,6 +142,54 @@ def page_questions():
 
 
 # ================= ОЙЫНДЫ БАСҚАРУ =================
+def control_buttons(qs: list | None, prefix: str, compact: bool = False):
+    """Басқару батырмалары. Фрагмент: кезең біткенде «Кезеңді бастау» батырмасы өзі шығады."""
+
+    @st.fragment(run_every=2)
+    def _buttons():
+        db = C.get_db()
+        state = game.get_state(db)
+        status = (state or {}).get("status")
+        c1, c2, c3, c4 = st.columns(4)
+        if status in (None, "finished") and not compact:
+            title = st.text_input("Ойын атауы", value=f"Қазақ тілі — {datetime.now(TZ):%d.%m.%Y}",
+                                  key=f"{prefix}_title")
+            if c1.button("🚪 Жаңа ойын (лобби) ашу", type="primary", use_container_width=True,
+                         disabled=not qs, key=f"{prefix}_open"):
+                game.open_lobby(db, qs, title)
+                C.clear_game_caches()
+                st.rerun()
+        if status in ("lobby", "stage_break"):
+            titles = C.stage_titles_cached()
+            i = state["idx"] if status == "stage_break" else 0
+            nxt_stage = state["qmeta"][state["sequence"][i]]["stage"]
+            if c1.button(f"▶️ {titles[nxt_stage]} — кезеңді бастау", type="primary",
+                         use_container_width=True, key=f"{prefix}_start"):
+                game.start_stage(db)
+                C.clear_game_caches()
+                st.rerun()
+        if status == "running":
+            if c2.button("⏭ Келесі сұрақ", use_container_width=True, key=f"{prefix}_next"):
+                game.advance(db, force=True)
+                C.clear_game_caches()
+                st.rerun()
+        if status in ("running", "lobby", "stage_break") and not compact:
+            if c3.button("🏁 Аяқтау", use_container_width=True, key=f"{prefix}_fin"):
+                game.finish_now(db)
+                C.clear_game_caches()
+                st.rerun()
+        if status and not compact:
+            if c4.button("🧹 Экранды тазалау", use_container_width=True, key=f"{prefix}_clr",
+                         help="Ағымдағы ойынды экраннан алып тастайды (нәтижелер сақталады)"):
+                if status in ("running", "stage_break"):
+                    game.finish_now(db)
+                game.clear_current(db)
+                C.clear_game_caches()
+                st.rerun()
+
+    _buttons()
+
+
 def page_control():
     db = C.get_db()
     st.markdown("<div class='kq-title'>🎛 Ойынды басқару</div>", unsafe_allow_html=True)
@@ -136,49 +197,21 @@ def page_control():
     per = {s: sum(q["stage"] == s for q in qs) for s in range(1, Q.STAGES + 1)}
     st.caption("Сұрақтар: " + " · ".join(f"{s}-кезең: {n}" for s, n in per.items())
                + f" · барлығы {len(qs)}")
-    state = game.get_state(db)
-    status = (state or {}).get("status")
-
-    c1, c2, c3, c4 = st.columns(4)
-    if status in (None, "finished"):
-        title = st.text_input("Ойын атауы", value=f"Қазақ тілі — {datetime.now(TZ):%d.%m.%Y}")
-        if c1.button("🚪 Жаңа ойын (лобби) ашу", type="primary", use_container_width=True, disabled=not qs):
-            game.open_lobby(db, qs, title)
-            C.clear_game_caches()
-            st.rerun()
-    if status == "lobby":
-        if c1.button("▶️ Бастау", type="primary", use_container_width=True):
-            game.begin(db)
-            C.clear_game_caches()
-            st.rerun()
-    if status == "running":
-        if c2.button("⏭ Келесі сұрақ", use_container_width=True):
-            game.advance(db, force=True)
-            C.clear_game_caches()
-            st.rerun()
-    if status in ("running", "lobby"):
-        if c3.button("🏁 Аяқтау", use_container_width=True):
-            game.finish_now(db)
-            C.clear_game_caches()
-            st.rerun()
-    if status:
-        if c4.button("🧹 Экранды тазалау", use_container_width=True,
-                     help="Ағымдағы ойынды экраннан алып тастайды (нәтижелер сақталады)"):
-            if status == "running":
-                game.finish_now(db)
-            game.clear_current(db)
-            C.clear_game_caches()
-            st.rerun()
+    control_buttons(qs, "ctl")
 
     @st.fragment(run_every=2)
     def _status():
         stt = C.state_cached()
+        if game.tick(db, stt, time.time(), C.get_cfg()["reveal_sec"]):
+            C.clear_game_caches()
+            stt = C.state_cached()
         if not stt:
             st.info("Ағымдағы ойын жоқ. «Жаңа ойын ашу» батырмасын басыңыз, "
                     "сосын «🖥 Үлкен экран» бетін проекторға шығарыңыз.")
             return
         ph = game.compute_phase(stt, time.time(), C.get_cfg()["reveal_sec"])
         names = {"lobby": "Лобби — қатысушылар қосылып жатыр", "get_ready": "Дайындық",
+                 "stage_break": "Кезең аяқталды — келесі кезеңді бастаңыз",
                  "question": "Сұрақ жүріп жатыр", "reveal": "Дұрыс жауап көрсетілуде",
                  "advance": "Келесі сұраққа өтуде", "finished": "Аяқталды"}
         board = C.board_live(stt["gid"])

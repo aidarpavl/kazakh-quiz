@@ -17,7 +17,8 @@ from typing import Optional
 
 STATE = "game/current"
 GET_READY_SEC = 5
-REVEAL_SEC = 4
+REVEAL_SEC = 5
+ANSWER_IMG_REVEAL_SEC = 10
 FIRST_BONUS = 1
 GRACE_SEC = 0.7  # желі кідірісіне шағын қор
 
@@ -28,7 +29,7 @@ def get_state(db) -> Optional[dict]:
 
 
 def compute_phase(state: Optional[dict], now: float, reveal_sec: int = REVEAL_SEC) -> dict:
-    """phase: idle | lobby | get_ready | question | reveal | advance | finished"""
+    """phase: idle | lobby | stage_break | get_ready | question | reveal | advance | finished"""
     if not state:
         return {"phase": "idle"}
     status = state.get("status")
@@ -37,9 +38,15 @@ def compute_phase(state: Optional[dict], now: float, reveal_sec: int = REVEAL_SE
     idx = state["idx"]
     qid = state["sequence"][idx]
     meta = state["qmeta"][qid]
+    if status == "stage_break":
+        prev = state["qmeta"][state["sequence"][idx - 1]]["stage"] if idx > 0 else None
+        return {"phase": "stage_break", "idx": idx, "next_stage": meta["stage"], "done_stage": prev,
+                "total": len(state["sequence"])}
     el = now - state["q_started_at"]
     t = meta["time_sec"]
-    base = {"idx": idx, "qid": qid, "meta": meta, "elapsed": el, "total": len(state["sequence"])}
+    reveal_sec = meta.get("reveal") or reveal_sec
+    base = {"idx": idx, "qid": qid, "meta": meta, "elapsed": el, "total": len(state["sequence"]),
+            "reveal_sec": reveal_sec}
     if el < 0:
         return {**base, "phase": "get_ready", "remaining": -el}
     if el < t:
@@ -56,6 +63,8 @@ def question_status(state: Optional[dict], qid: str, now: float) -> str:
     if state.get("status") == "finished":
         return "done"
     i = state["sequence"].index(qid)
+    if state.get("status") == "stage_break":
+        return "done" if i < state["idx"] else "pending"
     if i < state["idx"]:
         return "done"
     if i == state["idx"]:
@@ -80,7 +89,9 @@ def open_lobby(db, questions: list[dict], title: str = "") -> str:
         "sequence": [q["id"] for q in qs],
         "qmeta": {
             q["id"]: {"stage": q["stage"], "order": q.get("order", 0), "time_sec": int(q["time_sec"]),
-                      "points": int(q["points"]), "correct": int(q["correct"])}
+                      "points": int(q["points"]), "correct": int(q["correct"]),
+                      # дұрыс жауап суреті болса — көрсету уақыты ұзағырақ
+                      "reveal": ANSWER_IMG_REVEAL_SEC if q.get("has_answer_image") else None}
             for q in qs
         },
         "created_at": now,
@@ -91,16 +102,25 @@ def open_lobby(db, questions: list[dict], title: str = "") -> str:
     return gid
 
 
-def begin(db) -> None:
+def start_stage(db) -> bool:
+    """Әкімші «N-кезеңді бастау» батырмасын басқанда: лоббиден немесе кезең үзілісінен."""
     def fn(cur):
-        if not cur or cur.get("status") != "lobby":
-            return None, False
-        cur.update(status="running", idx=0, q_started_at=time.time() + GET_READY_SEC)
-        return cur, True
+        if not cur or cur.get("status") not in ("lobby", "stage_break"):
+            return None, None
+        first = cur["status"] == "lobby"
+        if first:
+            cur["idx"] = 0
+        cur.update(status="running", q_started_at=time.time() + GET_READY_SEC)
+        return cur, first
 
-    if db.transact(STATE, fn):
+    res = db.transact(STATE, fn)
+    if res is True:
         st = get_state(db)
         db.set(f"games/{st['gid']}", {"status": "running", "started_at": time.time()}, merge=True)
+    return res is not None
+
+
+begin = start_stage  # ескі атау
 
 
 def advance(db, expected_idx: Optional[int] = None, now: Optional[float] = None,
@@ -115,10 +135,16 @@ def advance(db, expected_idx: Optional[int] = None, now: Optional[float] = None,
             return None, None
         if not force and compute_phase(cur, now, reveal_sec)["phase"] != "advance":
             return None, None
-        if cur["idx"] + 1 >= len(cur["sequence"]):
+        nxt = cur["idx"] + 1
+        if nxt >= len(cur["sequence"]):
             cur.update(status="finished", finished_at=now)
             return cur, "finished"
-        cur.update(idx=cur["idx"] + 1, q_started_at=now)
+        seq, meta = cur["sequence"], cur["qmeta"]
+        if meta[seq[nxt]]["stage"] != meta[seq[cur["idx"]]]["stage"]:
+            # кезең аяқталды — әкімші келесі кезеңді батырмамен бастайды
+            cur.update(idx=nxt, status="stage_break", break_at=now)
+            return cur, "stage_break"
+        cur.update(idx=nxt, q_started_at=now)
         return cur, "next"
 
     res = db.transact(STATE, fn)
@@ -141,7 +167,7 @@ def tick(db, state: Optional[dict], now: Optional[float] = None, reveal_sec: int
 
 def finish_now(db) -> None:
     def fn(cur):
-        if not cur or cur.get("status") not in ("running", "lobby"):
+        if not cur or cur.get("status") not in ("running", "lobby", "stage_break"):
             return None, False
         cur.update(status="finished", finished_at=time.time())
         return cur, True
