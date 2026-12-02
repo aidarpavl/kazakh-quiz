@@ -51,11 +51,21 @@ def _service_account(fb) -> tuple[dict | None, str]:
 
 
 @st.cache_resource(show_spinner=False)
-def _init_db():
+def _init_db_for(sig: str):
     sa, reason = _service_account(_secrets().get("firebase"))
     if sa:
         return make_firestore(sa), ""
     return LocalDB("data/local_db.json"), reason
+
+
+def _init_db():
+    """Secrets өзгерсе (мысалы, кілт кейін қосылса) — қайта қосылады, Reboot қажет емес."""
+    import hashlib
+    import json
+    fb = _secrets().get("firebase") or {}
+    sig = hashlib.sha256(json.dumps({k: str(v) for k, v in dict(fb).items()}, sort_keys=True)
+                         .encode()).hexdigest()
+    return _init_db_for(sig)
 
 
 def get_db():
