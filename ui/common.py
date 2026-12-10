@@ -14,6 +14,18 @@ from core.auth import AuthConfig
 from core.db import LocalDB, make_firestore
 
 LETTERS = Q.LETTERS
+ASSETS = __import__("pathlib").Path(__file__).resolve().parent.parent / "assets"
+
+
+def show_asset(name: str, width: int | None = None):
+    """assets/ ішіндегі суретті көрсету (файл болмаса — үнсіз өткізеді)."""
+    p = ASSETS / name
+    if p.exists():
+        if width:
+            c1, c2, c3 = st.columns([1, 4, 1])
+            c2.image(str(p), use_container_width=True)
+        else:
+            st.image(str(p), use_container_width=True)
 OPT_COLORS = ["#e21b3c", "#1368ce", "#d89e00", "#26890c"]  # Quizizz/Kahoot түстері
 OPT_ICONS = ["▲", "◆", "●", "■"]
 

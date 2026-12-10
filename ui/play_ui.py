@@ -132,6 +132,8 @@ def render(mode: str, user: dict | None = None):
         if ph["phase"] == "idle":
             st.markdown("<div class='kq-big'>⏳</div>", unsafe_allow_html=True)
             st.info("Ойын әлі ашылмаған. Әкімші ойынды бастағанда экран өзі жаңарады.")
+            if mode == "screen":
+                C.show_asset("barlyk_kezender.jpg", width=640)
             return
 
         gid = state["gid"]

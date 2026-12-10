@@ -208,6 +208,7 @@ def page_control():
         if not stt:
             st.info("Ағымдағы ойын жоқ. «Жаңа ойын ашу» батырмасын басыңыз, "
                     "сосын «🖥 Үлкен экран» бетін проекторға шығарыңыз.")
+            C.show_asset("kezen_1_2.jpg", width=640)
             return
         ph = game.compute_phase(stt, time.time(), C.get_cfg()["reveal_sec"])
         names = {"lobby": "Лобби — қатысушылар қосылып жатыр", "get_ready": "Дайындық",

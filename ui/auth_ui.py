@@ -102,3 +102,7 @@ def render():
                 st.error("Әкімші логині secrets ішінде көрсетілмеген ([admin] бөлімі).")
             else:
                 st.error("Логин немесе құпиясөз қате.")
+
+    # Титул бет: форма астында «Заставка» суреті
+    st.markdown("<div style='height:.8rem'></div>", unsafe_allow_html=True)
+    C.show_asset("zastavka.jpg")
