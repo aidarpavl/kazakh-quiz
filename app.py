@@ -34,7 +34,7 @@ is_admin = st.session_state.is_admin
 
 if not user and not is_admin:
     with st.sidebar:
-        C.sidebar_progress(show_text=False)
+        C.sidebar_progress(show_text=False, every=15)
     auth_ui.render()
     st.stop()
 
@@ -59,7 +59,7 @@ with st.sidebar:
         st.session_state.is_admin = False
         st.rerun()
     st.divider()
-    C.sidebar_progress(show_text=is_admin)
+    C.sidebar_progress(show_text=is_admin, every=3 if is_admin else 5)
 
 page = pages[choice]
 if page == "play":

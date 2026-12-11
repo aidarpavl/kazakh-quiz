@@ -90,6 +90,25 @@ def public_user(u: dict) -> dict:
 
 
 # ---------------- тіркелу ----------------
+def _admin_create_user(cfg: AuthConfig, email: str, password: str, name: str) -> str:
+    """Firebase Admin SDK арқылы тіркеу: REST signUp-тың «бір IP-ден сағатына 100 тіркелу»
+    шектеуі жоқ (барлық қатысушылар бір сервер арқылы тіркеледі)."""
+    try:
+        from firebase_admin import auth as fa
+    except ImportError:
+        data = _fb(cfg, "signUp", {"email": email, "password": password, "returnSecureToken": True})
+        return data["localId"]
+    try:
+        return fa.create_user(email=email, password=password, display_name=name[:100]).uid
+    except fa.EmailAlreadyExistsError as e:
+        raise AuthError("Бұл e-mail бұрын тіркелген.") from e
+    except ValueError as e:
+        raise AuthError("E-mail немесе құпиясөз дұрыс емес (құпиясөз кемінде 6 таңба).") from e
+    except Exception as e:  # noqa: BLE001
+        raise AuthError(f"Тіркеу мүмкін болмады: {e}") from e
+
+
+
 def register(db, cfg: AuthConfig, login: str, email: str, full_name: str, role: str,
              password: str, password2: str) -> dict:
     login = login.strip()
@@ -117,8 +136,7 @@ def register(db, cfg: AuthConfig, login: str, email: str, full_name: str, role: 
     user = {"login": login, "email": ekey, "full_name": full_name, "role": role,
             "created_at": time.time()}
     if cfg.firebase:
-        data = _fb(cfg, "signUp", {"email": ekey, "password": password, "returnSecureToken": True})
-        uid = data["localId"]
+        uid = _admin_create_user(cfg, ekey, password, full_name)
     else:
         uid = uuid.uuid4().hex
         user["password_hash"] = _hash_pw(password)

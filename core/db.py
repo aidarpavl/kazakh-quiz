@@ -144,11 +144,148 @@ class FirestoreDB:
         return run(transaction)
 
 
-def make_firestore(service_account: dict) -> FirestoreDB:
+class CachedDB:
+    """Жадтағы кэш + Firestore-ға жазу (write-through).
+
+    Streamlit бір процесте жұмыс істейді және Firestore-ға тек осы сервер жазады,
+    сондықтан әр құжатты бір рет оқып, кейін жадтан беруге болады. Бұл Firestore
+    оқуларын (тегін тарифте күніне 50 000) жүздеген есе азайтады. Транзакциялар
+    құжат деңгейіндегі құлыппен (lock) жергілікті орындалады.
+    """
+
+    _MISSING = object()
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.docs: dict[str, Any] = {}          # path -> dict | None
+        self.colls: dict[str, set] = {}         # жүктелген коллекциялар -> doc id-лер
+        self._g = threading.RLock()             # кэш сөздіктеріне
+        self._locks: dict[str, threading.RLock] = {}
+
+    # --- ішкі ---
+    def _lock(self, path: str) -> threading.RLock:
+        with self._g:
+            lk = self._locks.get(path)
+            if lk is None:
+                lk = self._locks[path] = threading.RLock()
+            return lk
+
+    @staticmethod
+    def _split(path: str) -> tuple[str, str]:
+        coll, _, doc_id = path.rpartition("/")
+        return coll, doc_id
+
+    def _remember(self, path: str, value: Optional[dict]) -> None:
+        coll, doc_id = self._split(path)
+        with self._g:
+            self.docs[path] = copy.deepcopy(value)
+            ids = self.colls.get(coll)
+            if ids is not None:
+                if value is None:
+                    ids.discard(doc_id)
+                else:
+                    ids.add(doc_id)
+
+    def hint_new(self, docs: list[str] = (), colls: list[str] = ()) -> None:
+        """Жаңа ойын: бұл құжаттар/коллекциялар әлі жоқ екені белгілі — оқымаймыз."""
+        with self._g:
+            for p in docs:
+                self.docs.setdefault(p, None)
+            for c in colls:
+                self.colls.setdefault(c.strip("/"), set())
+
+    def clear(self) -> None:
+        with self._g:
+            self.docs.clear()
+            self.colls.clear()
+
+    # --- API ---
+    def get(self, path: str) -> Optional[dict]:
+        with self._g:
+            v = self.docs.get(path, self._MISSING)
+            if v is self._MISSING:
+                coll, doc_id = self._split(path)
+                ids = self.colls.get(coll)
+                if ids is not None and doc_id not in ids:
+                    v = None  # коллекция толық жүктелген, құжат жоқ
+        if v is self._MISSING:
+            with self._lock(path):
+                with self._g:
+                    v = self.docs.get(path, self._MISSING)
+                if v is self._MISSING:
+                    v = self.inner.get(path)
+                    self._remember(path, v)
+        return copy.deepcopy(v)
+
+    def set(self, path: str, data: dict, merge: bool = False) -> None:
+        with self._lock(path):
+            if merge:
+                cur = self.get(path) or {}
+                cur.update(copy.deepcopy(data))
+                new = cur
+            else:
+                new = copy.deepcopy(data)
+            self.inner.set(path, data, merge=merge)
+            self._remember(path, new)
+
+    def create(self, path: str, data: dict) -> bool:
+        with self._lock(path):
+            with self._g:
+                cached = self.docs.get(path, self._MISSING)
+            if cached is not self._MISSING and cached is not None:
+                return False
+            # оқымай-ақ жазамыз: құжат бар болса Firestore create() өзі бас тартады
+            ok = self.inner.create(path, data)
+            self._remember(path, data if ok else self.inner.get(path))
+            return ok
+
+    def delete(self, path: str) -> None:
+        with self._lock(path):
+            self.inner.delete(path)
+            self._remember(path, None)
+
+    def list(self, coll: str) -> list[tuple[str, dict]]:
+        coll = coll.strip("/")
+        with self._g:
+            ids = self.colls.get(coll)
+            if ids is not None:
+                out = []
+                for i in list(ids):
+                    v = self.docs.get(f"{coll}/{i}")
+                    if v is not None:
+                        out.append((i, copy.deepcopy(v)))
+                return out
+        rows = self.inner.list(coll)
+        with self._g:
+            if coll not in self.colls:
+                for i, d in rows:
+                    self.docs[f"{coll}/{i}"] = copy.deepcopy(d)
+                self.colls[coll] = {i for i, _ in rows}
+        return self.list(coll)
+
+    def delete_collection(self, coll: str) -> None:
+        self.inner.delete_collection(coll)
+        prefix = coll.strip("/") + "/"
+        with self._g:
+            for k in [k for k in self.docs if k.startswith(prefix)]:
+                del self.docs[k]
+            for k in [k for k in self.colls if k == coll.strip("/") or k.startswith(prefix)]:
+                del self.colls[k]
+
+    def transact(self, path: str, fn):
+        with self._lock(path):
+            new, result = fn(self.get(path))
+            if new is not None:
+                self.inner.set(path, new)
+                self._remember(path, new)
+            return result
+
+
+def make_firestore(service_account: dict) -> CachedDB:
     import firebase_admin
     from firebase_admin import credentials, firestore
 
     if not firebase_admin._apps:
         cred = credentials.Certificate(dict(service_account))
         firebase_admin.initialize_app(cred)
-    return FirestoreDB(firestore.client())
+    return CachedDB(FirestoreDB(firestore.client()))

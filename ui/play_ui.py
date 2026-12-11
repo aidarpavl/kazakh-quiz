@@ -117,7 +117,9 @@ def render(mode: str, user: dict | None = None):
     cfg = C.get_cfg()
     reveal_sec = cfg["reveal_sec"]
 
-    @st.fragment(run_every=1)
+    # Телефондар 2 с сайын, үлкен экран 1 с сайын жаңарады (сервер жүктемесін азайту).
+    # Жауап батырмалары браузерде дәл уақытта бұғатталады (_lock_buttons_js).
+    @st.fragment(run_every=1 if mode == "screen" else 2)
     def _live():
         db = C.get_db()
         state = C.state_cached()

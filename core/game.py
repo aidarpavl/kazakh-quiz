@@ -96,6 +96,8 @@ def open_lobby(db, questions: list[dict], title: str = "") -> str:
         },
         "created_at": now,
     }
+    _hint(db, docs=[f"games/{gid}/q/{q}" for q in state["sequence"]],
+          colls=[f"games/{gid}/players"] + [f"games/{gid}/q/{q}/answers" for q in state["sequence"]])
     db.set(f"games/{gid}", {"gid": gid, "title": state["title"], "created_at": now,
                             "status": "lobby", "questions": len(qs)})
     db.set(STATE, state)
@@ -181,11 +183,20 @@ def clear_current(db) -> None:
 
 
 # ---------------- қатысушы ----------------
+def _hint(db, docs=(), colls=()) -> None:
+    """Кэштелген DB-ға «бұлар әлі жоқ» деп айту (Firestore оқуын үнемдеу)."""
+    h = getattr(db, "hint_new", None)
+    if h:
+        h(docs=list(docs), colls=list(colls))
+
+
 def join(db, gid: str, user: dict) -> None:
     path = f"games/{gid}/players/{user['uid']}"
-    db.create(path, {"uid": user["uid"], "full_name": user["full_name"], "login": user.get("login"),
-                     "role": user.get("role"), "score": 0, "correct": 0, "answered": 0, "bonus": 0,
-                     "total_time": 0.0, "joined_at": time.time()})
+    created = db.create(path, {"uid": user["uid"], "full_name": user["full_name"], "login": user.get("login"),
+                               "role": user.get("role"), "score": 0, "correct": 0, "answered": 0, "bonus": 0,
+                               "total_time": 0.0, "joined_at": time.time()})
+    if created:  # жаңа қатысушы — бұл ойында нәтижесі әлі жоқ
+        _hint(db, docs=[f"users/{user['uid']}/results/{gid}"])
 
 
 def submit_answer(db, state: dict, user: dict, qid: str, choice: int,

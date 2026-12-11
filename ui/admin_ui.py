@@ -254,6 +254,12 @@ def page_results():
         if st.button("🔄 Орындарды қайта есептеу"):
             game.finalize(db, gid)
             st.success("Қайта есептелді")
+        if hasattr(db, "clear") and st.button("♻️ Firebase-тен қайта оқу (кэшті тазалау)",
+                                             help="Firebase Console-да деректерді қолмен өзгертсеңіз ғана керек"):
+            db.clear()
+            C.clear_game_caches()
+            C.clear_question_caches()
+            st.success("Кэш тазаланды")
 
 
 # ================= ҚАТЫСУШЫЛАР =================

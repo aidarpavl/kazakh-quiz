@@ -150,7 +150,7 @@ def stage_titles_cached():
     return Q.stage_titles(get_db())
 
 
-@st.cache_data(ttl=3600, show_spinner=False, max_entries=200)
+@st.cache_resource(ttl=3600, show_spinner=False, max_entries=200)
 def image_cached(qid: str, ver: int, answer: bool = False):
     return Q.get_image(get_db(), qid, answer)
 
@@ -344,8 +344,8 @@ def results_block(board: list[dict], me: str | None = None):
 
 
 # ---------------- бүйір панелі: кезеңдер мен сұрақтар ----------------
-def sidebar_progress(show_text: bool):
-    @st.fragment(run_every=2)
+def sidebar_progress(show_text: bool, every: int = 3):
+    @st.fragment(run_every=every)
     def _frag():
         state = state_cached()
         now = time.time()

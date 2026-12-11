@@ -192,6 +192,107 @@ def test_login_recovery_via_firebase_link():
         auth._fb = orig
 
 
+
+class CountingDB:
+    """LocalDB-ны орап, оқулар санын есептейді (Firestore оқуларының моделі)."""
+    def __init__(self, inner):
+        self.inner, self.reads, self.writes = inner, 0, 0
+
+    def get(self, path):
+        self.reads += 1
+        return self.inner.get(path)
+
+    def list(self, coll):
+        rows = self.inner.list(coll)
+        self.reads += max(1, len(rows))
+        return rows
+
+    def set(self, *a, **k):
+        self.writes += 1
+        return self.inner.set(*a, **k)
+
+    def create(self, *a):
+        self.writes += 1
+        return self.inner.create(*a)
+
+    def delete(self, *a):
+        self.writes += 1
+        return self.inner.delete(*a)
+
+    def delete_collection(self, *a):
+        return self.inner.delete_collection(*a)
+
+    def transact(self, path, fn):
+        self.reads += 1
+        return self.inner.transact(path, fn)
+
+
+def test_cached_db_cuts_reads_and_stays_consistent():
+    from core.db import CachedDB
+    base = CountingDB(make_db())
+    db = CachedDB(base)
+    cfg = auth.AuthConfig()
+    seed(db, per_stage=7)
+    users = [auth.register(db, cfg, f"pl{i}", f"p{i}@m.kz", f"Ойыншы Нөмір{i}", "Ата-ана", "123456", "123456")
+             for i in range(40)]
+    gid = game.open_lobby(db, Q.all_questions(db))
+    for u in users:
+        game.join(db, gid, u)
+    game.start_stage(db)
+    reads_before = base.reads
+    for _ in range(40):  # 40 «экран жаңаруы» × әр сұрақ
+        st = game.get_state(db)
+        if st["status"] == "finished":
+            break
+        if st["status"] == "stage_break":
+            game.start_stage(db)
+            continue
+        qid = st["sequence"][st["idx"]]
+        t0 = st["q_started_at"]
+        for i, u in enumerate(users):
+            game.submit_answer(db, st, u, qid, i % 4, now=t0 + 1 + i * 0.01)
+        for _ in range(30):          # 30 сұраныс: күй, жауап бергендер, рейтинг
+            game.get_state(db)
+            game.answers_for(db, gid, qid)
+            game.leaderboard(db, gid)
+        game.advance(db, force=True)
+    assert game.get_state(db)["status"] == "finished"
+    used = base.reads - reads_before
+    # кэшсіз бұл ~28*30*(1+40+40) ≈ 68 000 оқу болар еді
+    assert used < 400, used
+    # кэш пен қойма бірдей
+    for path, v in base.inner.data.items():
+        assert db.get(path) == v, path
+    board = game.leaderboard(db, gid)
+    assert board[0]["score"] >= board[-1]["score"] and len(board) == 40
+    # бір сұраққа бір ғана бірінші-бонус
+    assert sum(1 for _, a in db.list(f"games/{gid}/q/{qid}/answers") if a.get("bonus")) <= 1
+    print("   Firestore reads with cache:", used)
+
+
+def test_cached_db_threads():
+    import threading
+    from core.db import CachedDB
+    db = CachedDB(make_db())
+    cfg = auth.AuthConfig()
+    seed(db, per_stage=1)
+    users = [auth.register(db, cfg, f"thr{i}", f"t{i}@m.kz", f"Ағын Ойыншы{i}", "Оқушы", "123456", "123456")
+             for i in range(30)]
+    gid = game.open_lobby(db, Q.all_questions(db))
+    game.start_stage(db)
+    st = game.get_state(db)
+    qid = st["sequence"][0]
+    t0 = st["q_started_at"]
+    res = []
+    th = [threading.Thread(target=lambda u=u: res.append(game.submit_answer(db, st, u, qid, 1, now=t0 + 1)))
+          for u in users for _ in range(2)]  # әркім екі рет басады
+    [t.start() for t in th]
+    [t.join() for t in th]
+    ok = [r for r in res if r["ok"]]
+    assert len(ok) == 30 and sum(r["bonus"] for r in ok) == 1
+    assert sum(p["score"] for p in game.leaderboard(db, gid)) == 30 * 5 + 1
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
